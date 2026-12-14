@@ -335,7 +335,7 @@ func TestMalformedDocumentThroughLoad(t *testing.T) {
 	}
 }
 
-// TestADuplicatedKeyIsRefused is #257: the file said one thing to yaml.v3, which
+// TestADuplicatedKeyIsRefused is #257: the file said one thing to go-yaml, which
 // refuses it outright, another to every reader that takes the last spelling, and
 // a third to ferry, which took the first and reported nothing.
 //

@@ -21,10 +21,10 @@ go 1.26.0
 
 require github.com/onhotpath/ferry v0.2.0
 
-require go.yaml.in/yaml/v3 v3.0.6
+require go.yaml.in/yaml/v4 v4.0.0
 
 // fsnotify is the watch mechanism, and it is the one relaxation of this
-// module's own rule that it depends on go.yaml.in/yaml/v3 and nothing else.
+// module's own rule that it depends on go.yaml.in/yaml/v4 and nothing else.
 // ADR-0020 records the ruling: one mechanism across all three watchable
 // drivers, which is what makes `Watched()` take no interval here and no
 // interval anywhere else either.

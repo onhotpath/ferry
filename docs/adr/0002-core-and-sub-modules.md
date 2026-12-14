@@ -82,6 +82,12 @@ So an environment plane in core forces core either to ship half a driver, breaki
 > What is recorded here is only the fact and who pays for it: every consumer of `driver/yaml`, including one that never watches anything, and nobody else.
 > Core's `require` block is untouched and stays empty.
 
+> **Amended under [#401](https://github.com/onhotpath/ferry/pull/401): the library the rule is illustrated with is `go.yaml.in/yaml/v4`.**
+>
+> The amendment above names `go.yaml.in/yaml/v3`, which is what `driver/yaml` required when #13 was written; it now requires `go.yaml.in/yaml/v4`.
+> The layout rule being illustrated is unchanged - one plane library, argued for, plus the `fsnotify` relaxation recorded above - and so is the count: `driver/yaml` has two direct dependencies, not three.
+> Core's `require` block is still empty, because a plane library is a driver's dependency and never core's.
+
 ### The memory plane is apparatus, and the line that keeps it so
 
 The round-trip property harness has to move a value: `Dump` it into something, `Load` it back, compare.

@@ -151,6 +151,21 @@ ferry owns the representation, in both directions.
 > Evidence: `TestNonUTF8StringIsRefusedPerAddress` and `TestDriver` in `driver/yaml`, and the mutation below.
 > With the refusal replaced by `strings.ToValidUTF8`, the conformance suite reports exactly one line, `string: case 2 ... took string("\xff\xfe") at /value without refusing it`; with the refusal widened to every string, it reports the other three string cases and eight more, and case 2 stays silent.
 
+> **Amended under [#401](https://github.com/onhotpath/ferry/pull/401): the emitter's refusal is gone at go-yaml v4, and the limitation above rests on the driver's own check alone.**
+>
+> As published, the amendment under #157 reads "go.yaml.in/yaml/v3's emitter refuses invalid UTF-8 under `!!str` by name, so the value has no spelling on that plane at all".
+> `driver/yaml` requires `go.yaml.in/yaml/v4` as of this change, and that half of the sentence is no longer true of the library it names.
+> Measured on v4.0.0, handed a `!!str` scalar whose value is `"\xff\xfe"`, the emitter returns a nil error and writes `k: !!binary //4=`: it re-tags the scalar and base64-encodes it rather than refusing it.
+>
+> **The ruling does not move, and the reason for it is stronger than when it was made.**
+> That re-tagging is the first of the two spellings rejected below - a string that reads back as `Bytes` and reaches a codec that asked for a string - so the library now does silently what the owner ruled out doing deliberately.
+> `spellString` has carried a `utf8.ValidString` check since #157 and still does; what changed is that nothing below it would catch the value if it were removed.
+>
+> **What the published sentence should now be read as.**
+> A YAML string is Unicode and the stream itself has to be valid UTF-8, so the value has no spelling on that plane; the driver refuses it, and no check in the library stands behind that refusal.
+> The `!!binary` refusal recorded two sections below is untouched: v4 still refuses raw bytes under an explicit `!!binary` tag, which is the net that caught the prototype.
+> `TestNonUTF8StringIsRefusedPerAddress` is where the driver's own refusal is pinned, and it says so.
+
 **Composites.**
 A composite is never itself a value except in the one case below.
 It contributes addresses, and its elements are the leaves.

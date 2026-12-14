@@ -1240,6 +1240,11 @@ func TestSinkRefusesAnAbsent(t *testing.T) {
 //
 // The address is what makes it actionable, and it is the field's rather than the
 // document's: a config with twenty strings names the one that cannot travel.
+//
+// It is also the only net under that limitation since go-yaml v4 (#401): v3's
+// emitter refused invalid UTF-8 under !!str by name and v4's re-tags the scalar
+// !!binary instead, which is the silent change of kind ADR-0005 rejected. So
+// this test now pins behaviour nothing below the driver would supply.
 func TestNonUTF8StringIsRefusedPerAddress(t *testing.T) {
 	type config struct {
 		Kept string `ferry:"kept"`
@@ -1711,4 +1716,41 @@ func (w shellWriter) Close() error {
 	}
 
 	return c.Close()
+}
+
+// TestAFileTheEmittersDefaultsWouldReformatSurvivesASave pins the emitter
+// settings the sink states for itself, over the three shapes go-yaml's own
+// defaults move (#401): a sequence indented under its key, a string this driver
+// has to quote, and a scalar longer than eighty columns.
+//
+// TestFidelity asserts the merge - what a save keeps. This asserts the
+// spelling, which is a different thing and moves for a different reason: not a
+// change to this driver, but a default under it. A library that indents
+// sequences compactly, prefers single quotes or folds a long line rewrites
+// every one of those lines in a file nobody asked to reformat, and reports
+// success doing it.
+func TestAFileTheEmittersDefaultsWouldReformatSurvivesASave(t *testing.T) {
+	type config struct {
+		Flag string `ferry:"flag"`
+	}
+
+	const original = `flag: "123"
+items:
+  - one
+  - two
+nested:
+  - name: foo
+    value: 1
+note: a plain scalar long enough that an emitter folding at eighty columns would put it on two lines
+`
+
+	path := write(t, original)
+
+	if err := ferry.Dump(t.Context(), config{Flag: "123"}, yaml.NewSink(path)); err != nil {
+		t.Fatalf("dump: %v", err)
+	}
+
+	if got := read(t, path); got != original {
+		t.Errorf("a save re-spelled the plane.\n got:\n%s\nwant:\n%s", got, original)
+	}
 }

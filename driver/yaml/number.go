@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	yamlv3 "go.yaml.in/yaml/v3"
+	yamlv4 "go.yaml.in/yaml/v4"
 
 	"github.com/onhotpath/ferry"
 )
@@ -177,7 +177,7 @@ func floatWord(plain string) (string, bool) {
 // way this plane spells it.
 //
 // Only the three worded floats move, and they are the whole of #259's outbound
-// half: Go writes +Inf, -Inf and NaN, and yaml.v3's own reader refuses all
+// half: Go writes +Inf, -Inf and NaN, and go-yaml's own reader refuses all
 // three under !!float. Everything else a core leaf produces is decimal text
 // that YAML already reads as the number it is, so it is written as it stands.
 //
@@ -216,8 +216,8 @@ func writeNumber(text string) (string, error) {
 //
 // The comparison is between payloads and not between texts, so 1_000 survives a
 // dump of the same thousand and does not survive a dump of anything else.
-func carrySpelling(at, spelled *yamlv3.Node) {
-	if at.Kind != yamlv3.ScalarNode || kindOf(at.Tag) != ferry.KindNumber || kindOf(spelled.Tag) != ferry.KindNumber {
+func carrySpelling(at, spelled *yamlv4.Node) {
+	if at.Kind != yamlv4.ScalarNode || kindOf(at.Tag) != ferry.KindNumber || kindOf(spelled.Tag) != ferry.KindNumber {
 		return
 	}
 

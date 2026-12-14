@@ -89,7 +89,7 @@ func TestYAMLRefusesATaggedNonNumber(t *testing.T) {
 
 // TestYAMLWritesFloatsEveryReaderTakes is the outbound half of #259: the three
 // floats Go spells with words are written in YAML's own spelling, so a document
-// ferry wrote is a document yaml.v3 reads.
+// ferry wrote is a document go-yaml reads.
 func TestYAMLWritesFloatsEveryReaderTakes(t *testing.T) {
 	type doc struct {
 		Up   float64 `ferry:"up"`
