@@ -239,7 +239,7 @@ func TestUnreadablePlaneIsAPlaneError(t *testing.T) {
 // wrong way, so the pair was self-consistent and round-tripped, and every test
 // that only composed the two halves stayed green. What caught it was the
 // emitter refusing to emit invalid !!binary - a net that still exists in
-// go.yaml.in/yaml/v3 v3.0.5 and that covers only the bytes which are not valid
+// go.yaml.in/yaml/v4 v4.0.0 and that covers only the bytes which are not valid
 // UTF-8. So the spelling is asserted here and pinned by a golden artefact, and
 // the value asserted is the one where the net would not have fired: "hi" is
 // valid UTF-8, so an unencoded write of it would have emitted cleanly.

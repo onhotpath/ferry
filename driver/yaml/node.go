@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	yamlv3 "go.yaml.in/yaml/v3"
+	yamlv4 "go.yaml.in/yaml/v4"
 
 	"github.com/onhotpath/ferry"
 )
@@ -56,14 +56,14 @@ const nullText = "null"
 // as. A style copied from whatever node used to be at the address would decide
 // the new value's type instead - a stale double-quoted style over a Number is a
 // string on the way back in - which is why a write never keeps one.
-func leaf(tag, text string) *yamlv3.Node {
-	return &yamlv3.Node{Kind: yamlv3.ScalarNode, Tag: tag, Value: text}
+func leaf(tag, text string) *yamlv4.Node {
+	return &yamlv4.Node{Kind: yamlv4.ScalarNode, Tag: tag, Value: text}
 }
 
 // spell is this driver's half of the boundary: the node one Value is written
 // as. What it produces is ADR-0013's compatibility promise for this plane, and
 // the golden artefacts in the conformance suite are what pin it.
-func spell(v ferry.Value) (*yamlv3.Node, error) {
+func spell(v ferry.Value) (*yamlv4.Node, error) {
 	switch v.Kind() {
 	case ferry.KindNull:
 		return leaf(nullTag, nullText), nil
@@ -85,7 +85,7 @@ func spell(v ferry.Value) (*yamlv3.Node, error) {
 
 // spellBool writes the canonical true or false, which is the only text a
 // [ferry.KindBool] carries.
-func spellBool(v ferry.Value) (*yamlv3.Node, error) {
+func spellBool(v ferry.Value) (*yamlv4.Node, error) {
 	b, err := v.AsBool()
 	if err != nil {
 		return nil, err
@@ -102,7 +102,7 @@ func spellBool(v ferry.Value) (*yamlv3.Node, error) {
 // precisely so that no stage in the middle rounds it. The three that do move
 // are the ones Go and YAML spell differently, and [numbers] is where the two
 // vocabularies meet (#259).
-func spellNumber(v ferry.Value) (*yamlv3.Node, error) {
+func spellNumber(v ferry.Value) (*yamlv4.Node, error) {
 	text, err := v.AsNumber()
 	if err != nil {
 		return nil, err
@@ -150,10 +150,16 @@ func numberTag(text string) string {
 // spellString writes the string, and refuses one this plane has no way to hold.
 //
 // A Go string is a byte sequence and is not required to be UTF-8, which ADR-0005
-// states as a rule and pins with the value "\xff\xfe". A YAML string is Unicode,
-// the stream itself has to be valid UTF-8, and the emitter refuses invalid UTF-8
-// under !!str by name. So this plane carries KindString and cannot carry every
-// value of it, and ADR-0005 records that as a known limitation of this driver.
+// states as a rule and pins with the value "\xff\xfe". A YAML string is Unicode
+// and the stream itself has to be valid UTF-8, so this plane carries KindString
+// and cannot carry every value of it, and ADR-0005 records that as a known
+// limitation of this driver.
+//
+// The check here is the only one there is, which it was not when ADR-0005 was
+// written: go.yaml.in/yaml/v3's emitter refused invalid UTF-8 under !!str by
+// name and v4's does not - it re-tags the scalar !!binary and base64-encodes it
+// (#401). So the library now does, silently, the first of the two things this
+// driver rejected, and nothing below this line would refuse the value.
 //
 // The two alternatives were both worse. Writing it as !!binary reads back as
 // [ferry.KindBytes] and reaches a codec that asked for a string, which is a
@@ -168,7 +174,7 @@ func numberTag(text string) string {
 // and writable, and what failed is one value at one address not fitting the
 // format. The address comes from [writer.Set], which is where the caller's
 // address is known.
-func spellString(v ferry.Value) (*yamlv3.Node, error) {
+func spellString(v ferry.Value) (*yamlv4.Node, error) {
 	s, err := v.AsString()
 	if err != nil {
 		return nil, err
@@ -186,10 +192,11 @@ func spellString(v ferry.Value) (*yamlv3.Node, error) {
 // The encoding is not decoration. A prototype wrote the raw bytes under the
 // tag and read them back the same wrong way, so the pair was self-consistent
 // and round-tripped, and what caught it was the emitter refusing to emit
-// invalid !!binary (ADR-0005). That refusal is still there, and it is a net
-// under exactly half of the defect: it fires only where the raw bytes are not
-// valid UTF-8. The golden artefact is what covers the other half.
-func spellBytes(v ferry.Value) (*yamlv3.Node, error) {
+// invalid !!binary (ADR-0005). That refusal survived the move to v4, unlike the
+// !!str one [spellString] used to lean on, and it is a net under exactly half
+// of the defect: it fires only where the raw bytes are not valid UTF-8. The
+// golden artefact is what covers the other half.
+func spellBytes(v ferry.Value) (*yamlv4.Node, error) {
 	b, err := v.AsBytes()
 	if err != nil {
 		return nil, err
@@ -213,12 +220,12 @@ func spellBytes(v ferry.Value) (*yamlv3.Node, error) {
 // The kind of a scalar comes from [kindOf], so the read and the guard [carryTag]
 // applies on the way out cannot drift apart: a tag is carried across a save
 // exactly where the kind it reads as has not changed.
-func valueOf(n *yamlv3.Node) (ferry.Value, error) {
+func valueOf(n *yamlv4.Node) (ferry.Value, error) {
 	if n == nil {
 		return ferry.Value{}, nil
 	}
 
-	if n.Kind != yamlv3.ScalarNode {
+	if n.Kind != yamlv4.ScalarNode {
 		return ferry.Value{}, fmt.Errorf("%w: the document holds %s here and the destination takes a single "+
 			"value: model the field as a map or a struct, or change the document", ferry.ErrValue, shapeOf(n))
 	}
@@ -304,12 +311,12 @@ func ownTag(tag string) bool {
 // the tag is written out rather than left to the reader's own resolution, so
 // the line comes back spelled as it was written rather than as whatever YAML
 // would have resolved the bare text to.
-func carryTag(at, spelled *yamlv3.Node) {
-	if at.Kind != yamlv3.ScalarNode || ownTag(at.Tag) || kindOf(at.Tag) != kindOf(spelled.Tag) {
+func carryTag(at, spelled *yamlv4.Node) {
+	if at.Kind != yamlv4.ScalarNode || ownTag(at.Tag) || kindOf(at.Tag) != kindOf(spelled.Tag) {
 		return
 	}
 
-	spelled.Tag, spelled.Style = at.Tag, spelled.Style|yamlv3.TaggedStyle
+	spelled.Tag, spelled.Style = at.Tag, spelled.Style|yamlv4.TaggedStyle
 }
 
 // presenceOf is the container half of the read boundary: what the plane holds
@@ -323,13 +330,13 @@ func carryTag(at, spelled *yamlv3.Node) {
 // present-but-empty section survive a reload, which is the whole reason the
 // probe exists. A scalar is the document and the destination disagreeing, and it
 // is refused for the reason [valueOf] refuses the mirror of it.
-func presenceOf(n *yamlv3.Node) (ferry.SectionInfo, error) {
+func presenceOf(n *yamlv4.Node) (ferry.SectionInfo, error) {
 	switch {
 	case n == nil:
 		return ferry.SectionAbsent, nil
-	case n.Kind == yamlv3.MappingNode, n.Kind == yamlv3.SequenceNode:
+	case n.Kind == yamlv4.MappingNode, n.Kind == yamlv4.SequenceNode:
 		return ferry.SectionPresent, nil
-	case n.Kind == yamlv3.ScalarNode && n.Tag == nullTag:
+	case n.Kind == yamlv4.ScalarNode && n.Tag == nullTag:
 		return ferry.SectionNull, nil
 	default:
 		return ferry.SectionAbsent, fmt.Errorf("%w: the document holds a single value here and the destination "+
@@ -342,13 +349,13 @@ func presenceOf(n *yamlv3.Node) (ferry.SectionInfo, error) {
 //
 // It names no value the plane supplied, which ADR-0011 makes a total rule: the
 // shape is structure, and the address core attaches says where.
-func shapeOf(n *yamlv3.Node) string {
+func shapeOf(n *yamlv4.Node) string {
 	switch n.Kind {
-	case yamlv3.MappingNode:
+	case yamlv4.MappingNode:
 		return "a mapping"
-	case yamlv3.SequenceNode:
+	case yamlv4.SequenceNode:
 		return "a sequence"
-	case yamlv3.AliasNode:
+	case yamlv4.AliasNode:
 		return "an alias that resolves to nothing"
 	default:
 		return "a document"

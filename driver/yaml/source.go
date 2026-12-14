@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	yamlv3 "go.yaml.in/yaml/v3"
+	yamlv4 "go.yaml.in/yaml/v4"
 
 	"github.com/onhotpath/ferry"
 )
@@ -96,11 +96,11 @@ func (s Source) Bind(addrs *ferry.AddressSet) (ferry.OpenFunc, error) {
 // answer anything at all, so there is no lazy read to be had, and one read per
 // open is what ADR-0004 leaves to the driver.
 type reader struct {
-	doc *yamlv3.Node
+	doc *yamlv4.Node
 
 	// sections is the node kind each declared section's members live in, built
 	// once at Bind and never written to afterwards.
-	sections map[ferry.SectionAddr]yamlv3.Kind
+	sections map[ferry.SectionAddr]yamlv4.Kind
 }
 
 // PlaneName is the document's own name for an address, and it is [nameInDocument]
@@ -117,8 +117,8 @@ func (reader) PlaneName(addr ferry.Path) (string, bool) { return nameInDocument(
 //
 // A section the type put no member under - an empty struct - is in no entry, so
 // nothing is asserted about the node at it.
-func sectionShapes(addrs *ferry.AddressSet) map[ferry.SectionAddr]yamlv3.Kind {
-	out := make(map[ferry.SectionAddr]yamlv3.Kind, addrs.Len())
+func sectionShapes(addrs *ferry.AddressSet) map[ferry.SectionAddr]yamlv4.Kind {
+	out := make(map[ferry.SectionAddr]yamlv4.Kind, addrs.Len())
 
 	for m := range addrs.Seq() {
 		section, ok := m.(ferry.SectionAddr)
@@ -141,7 +141,7 @@ func sectionShapes(addrs *ferry.AddressSet) map[ferry.SectionAddr]yamlv3.Kind {
 // A section's members are all of one segment kind, because core refuses a
 // position under a mapping and a name under a sequence, so the first one settles
 // it.
-func memberKind(addrs *ferry.AddressSet, at ferry.Path) (yamlv3.Kind, bool) {
+func memberKind(addrs *ferry.AddressSet, at ferry.Path) (yamlv4.Kind, bool) {
 	for m := range addrs.Seq() {
 		kind, ok := firstBelow(at, m.Path())
 		if !ok {
@@ -149,10 +149,10 @@ func memberKind(addrs *ferry.AddressSet, at ferry.Path) (yamlv3.Kind, bool) {
 		}
 
 		if kind == ferry.Index {
-			return yamlv3.SequenceNode, true
+			return yamlv4.SequenceNode, true
 		}
 
-		return yamlv3.MappingNode, true
+		return yamlv4.MappingNode, true
 	}
 
 	return 0, false
@@ -243,7 +243,7 @@ func (r reader) Probe(_ context.Context, addr ferry.Container) (ferry.SectionInf
 // ADR-0016 withholds slice-versus-map from its address on purpose, so the
 // document decides which one it holds and core's own checks on the segments
 // [children] answers are what catch a document that holds the other.
-func (r reader) holdable(addr ferry.Container, at *yamlv3.Node) error {
+func (r reader) holdable(addr ferry.Container, at *yamlv4.Node) error {
 	section, ok := addr.(ferry.SectionAddr)
 	if !ok || at == nil {
 		return nil
@@ -259,14 +259,14 @@ func (r reader) holdable(addr ferry.Container, at *yamlv3.Node) error {
 }
 
 // collection reports whether a node is one of the two kinds that hold members.
-func collection(k yamlv3.Kind) bool {
-	return k == yamlv3.MappingNode || k == yamlv3.SequenceNode
+func collection(k yamlv4.Kind) bool {
+	return k == yamlv4.MappingNode || k == yamlv4.SequenceNode
 }
 
 // membersOf names what a section's members are, in the words a reader of the
 // message thinks in rather than the parser's.
-func membersOf(k yamlv3.Kind) string {
-	if k == yamlv3.SequenceNode {
+func membersOf(k yamlv4.Kind) string {
+	if k == yamlv4.SequenceNode {
 		return "positions the type fixes"
 	}
 
@@ -298,14 +298,14 @@ func (r reader) Children(_ context.Context, addr ferry.CompositeAddr) ([]ferry.S
 // the whole of the constructor's API, and there is nothing to validate it
 // against that would not be this package deciding which of its user's files are
 // allowed to exist.
-func readDoc(ctx context.Context, path string) (*yamlv3.Node, error) {
+func readDoc(ctx context.Context, path string) (*yamlv4.Node, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
 	data, err := os.ReadFile(path) //nolint:gosec // G304: the path is the plane, and naming it is the whole API.
 	if errors.Is(err, fs.ErrNotExist) {
-		return &yamlv3.Node{Kind: yamlv3.DocumentNode}, nil
+		return &yamlv4.Node{Kind: yamlv4.DocumentNode}, nil
 	}
 
 	if err != nil {
@@ -327,16 +327,25 @@ func readDoc(ctx context.Context, path string) (*yamlv3.Node, error) {
 // and what failed is the operator's own file. The parser's message stays in the
 // chain and is printed, which is what makes the failure actionable - it names a
 // line - and it names no value the document holds.
-func parseDoc(data []byte) (*yamlv3.Node, error) {
-	var doc yamlv3.Node
+func parseDoc(data []byte) (*yamlv4.Node, error) {
+	var doc yamlv4.Node
 
-	dec := yamlv3.NewDecoder(bytes.NewReader(data))
+	// The loader takes the library's own defaults and states nothing: every
+	// setting go-yaml moved at v4 is an emitter setting, which [dumpDoc] states
+	// instead, and the depth and alias-expansion limits that keep a hostile
+	// file from costing the process its memory are on without being asked for
+	// (#401). What the defaults do change here is the shape of a parse failure's
+	// message, which now names a column as well as a line.
+	dec, err := yamlv4.NewLoader(bytes.NewReader(data))
+	if err != nil {
+		return nil, fmt.Errorf("%w: this file is not a YAML document: %w", ferry.ErrValue, err)
+	}
 
-	if err := dec.Decode(&doc); err != nil {
+	if err := dec.Load(&doc); err != nil {
 		// A file that is empty, or that holds nothing but comments, has no
 		// document in it at all, and holds no addresses rather than failing.
 		if errors.Is(err, io.EOF) {
-			return &yamlv3.Node{Kind: yamlv3.DocumentNode}, nil
+			return &yamlv4.Node{Kind: yamlv4.DocumentNode}, nil
 		}
 
 		return nil, fmt.Errorf("%w: this file is not a YAML document: %w", ferry.ErrValue, err)
@@ -356,7 +365,7 @@ func parseDoc(data []byte) (*yamlv3.Node, error) {
 // onceEachKey refuses a plane holding a mapping that spells one key twice,
 // anywhere in the document (#257).
 //
-// The file says three different things otherwise. yaml.v3's own Unmarshal
+// The file says three different things otherwise. go-yaml's own loader
 // refuses it; a reader that takes the last spelling reads the second; and this
 // driver reads the first, because [member] answers with the first pair and
 // [keys] enumerates it once. A load was silent about all of that, and a save
@@ -372,8 +381,8 @@ func parseDoc(data []byte) (*yamlv3.Node, error) {
 // plane and read it, and what does not make sense is the operator's file - and
 // the walk is the whole document rather than the addresses, because a save
 // re-emits the whole document.
-func onceEachKey(n *yamlv3.Node) error {
-	if n.Kind == yamlv3.MappingNode {
+func onceEachKey(n *yamlv4.Node) error {
+	if n.Kind == yamlv4.MappingNode {
 		if err := onceEach(n); err != nil {
 			return err
 		}
@@ -401,12 +410,12 @@ func onceEachKey(n *yamlv3.Node) error {
 //
 // The message names the key and the two lines, which is what the operator opens
 // the file at. A key is a name and not a value the plane supplied (ADR-0011).
-func onceEach(n *yamlv3.Node) error {
+func onceEach(n *yamlv4.Node) error {
 	lines := make(map[string]int, len(n.Content)/2)
 
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k := n.Content[i]
-		if k.Kind != yamlv3.ScalarNode {
+		if k.Kind != yamlv4.ScalarNode {
 			continue
 		}
 
@@ -430,10 +439,10 @@ func onceEach(n *yamlv3.Node) error {
 // operator's file, and ADR-0001 rules out ignoring anything silently. So the
 // stream is refused at the open, in both directions, where it costs a message
 // rather than a file.
-func onlyDocument(dec *yamlv3.Decoder) error {
-	var next yamlv3.Node
+func onlyDocument(dec *yamlv4.Loader) error {
+	var next yamlv4.Node
 
-	switch err := dec.Decode(&next); {
+	switch err := dec.Load(&next); {
 	case errors.Is(err, io.EOF):
 		return nil
 	case err != nil:

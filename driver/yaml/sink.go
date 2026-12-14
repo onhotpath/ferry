@@ -3,11 +3,12 @@ package yaml
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 
-	yamlv3 "go.yaml.in/yaml/v3"
+	yamlv4 "go.yaml.in/yaml/v4"
 
 	"github.com/onhotpath/ferry"
 )
@@ -31,6 +32,11 @@ var (
 // config file already uses, and a document that used four is re-indented rather
 // than mangled.
 const indent = 2
+
+// lineWidth is the column an over-long scalar is folded at, and -1 is the
+// emitter's spelling for "never fold one". A value the operator wrote on one
+// line stays on one line (#401).
+const lineWidth = -1
 
 // Sink writes a struct's fields into a YAML file.
 //
@@ -255,9 +261,9 @@ func target(path string) string {
 // their edit (ADR-0020).
 type writer struct {
 	path   string
-	doc    *yamlv3.Node
+	doc    *yamlv4.Node
 	tmp    *os.File
-	claims map[*yamlv3.Node]claim
+	claims map[*yamlv4.Node]claim
 	nodes  map[ferry.Path]string
 	forget []ferry.Path
 	wrote  map[string]bool
@@ -295,7 +301,7 @@ func (w *writer) Set(_ context.Context, addr ferry.LeafAddr, v ferry.Value) erro
 		return ferry.ErrorAt(addr.Path(), err)
 	}
 
-	return w.put(addr.Path(), spelled, yamlv3.ScalarNode)
+	return w.put(addr.Path(), spelled, yamlv4.ScalarNode)
 }
 
 // Ensure writes what a container has to say at its own address: the plane's null
@@ -321,12 +327,17 @@ func (w *writer) Ensure(_ context.Context, addr ferry.Container, p ferry.Presenc
 // Absent never reaches here: an address ferry omits gets no call at all rather
 // than a call saying nothing, which is the same rule that keeps [ferry.Value]'s
 // absent kind off the write side entirely (ADR-0006).
-func container(p ferry.Presence) (*yamlv3.Node, yamlv3.Kind, error) {
+//
+// The results are named because go-yaml v4 publishes Node and Kind as aliases
+// into a package of its own, and an alias is a type gocritic's unnamedResult
+// reads as having no name at all, so two of them in one signature look to it
+// like the same type twice (#401).
+func container(p ferry.Presence) (node *yamlv4.Node, kind yamlv4.Kind, err error) {
 	switch p {
 	case ferry.PresenceNull:
-		return leaf(nullTag, nullText), yamlv3.ScalarNode, nil
+		return leaf(nullTag, nullText), yamlv4.ScalarNode, nil
 	case ferry.PresencePresent:
-		return &yamlv3.Node{Kind: yamlv3.MappingNode, Tag: mapTag}, yamlv3.MappingNode, nil
+		return &yamlv4.Node{Kind: yamlv4.MappingNode, Tag: mapTag}, yamlv4.MappingNode, nil
 	default:
 		return nil, 0, fmt.Errorf("%w: an absent container has nothing to write, and an address ferry omits "+
 			"gets no call rather than an explicit one", ferry.ErrValue)
@@ -370,13 +381,13 @@ func (w *writer) replace() {
 
 // prune is one replaced composite's own subtraction, by the kind of node the
 // walk left at its address.
-func (w *writer) prune(at ferry.Path, n *yamlv3.Node) {
+func (w *writer) prune(at ferry.Path, n *yamlv4.Node) {
 	held := trail(at)
 
 	switch n.Kind {
-	case yamlv3.SequenceNode:
+	case yamlv4.SequenceNode:
 		n.Content = n.Content[:w.written(held, len(n.Content))]
-	case yamlv3.MappingNode:
+	case yamlv4.MappingNode:
 		n.Content = w.members(held, n.Content)
 	default:
 		// A scalar, an alias resolving to one, or a node the document never
@@ -404,12 +415,12 @@ func (w *writer) written(at string, held int) int {
 // One pass and no bookkeeping, because one key is one pair: a mapping spelling
 // one key twice is refused at the open (#257), so there is no second occurrence
 // here for a keep to leave behind.
-func (w *writer) members(at string, held []*yamlv3.Node) []*yamlv3.Node {
+func (w *writer) members(at string, held []*yamlv4.Node) []*yamlv4.Node {
 	out := held[:0]
 
 	for i := 0; i+1 < len(held); i += 2 {
 		k := held[i]
-		if k.Kind != yamlv3.ScalarNode || !w.wrote[at+mark(ferry.NameSegment(k.Value))] {
+		if k.Kind != yamlv4.ScalarNode || !w.wrote[at+mark(ferry.NameSegment(k.Value))] {
 			continue
 		}
 
@@ -473,7 +484,7 @@ func trail(p ferry.Path) string {
 // put is the write both halves share: find or build the node at the address,
 // check that no other address has already claimed it, and replace it while
 // keeping what belongs to the operator.
-func (w *writer) put(addr ferry.Path, spelled *yamlv3.Node, kind yamlv3.Kind) error {
+func (w *writer) put(addr ferry.Path, spelled *yamlv4.Node, kind yamlv4.Kind) error {
 	w.record(addr)
 
 	at, err := place(w.doc, addr, kind)
@@ -524,9 +535,9 @@ func (w *writer) put(addr ferry.Path, spelled *yamlv3.Node, kind yamlv3.Kind) er
 // A container write reaches here too, and never with a declaration on it:
 // [nodeTags] refuses one at a section's or a composite's own address, so the
 // kind check below is about the value and not about the shape.
-func (w *writer) retag(addr ferry.Path, at, spelled *yamlv3.Node) error {
+func (w *writer) retag(addr ferry.Path, at, spelled *yamlv4.Node) error {
 	tag, declared := w.nodes[addr]
-	if !declared || spelled.Kind != yamlv3.ScalarNode {
+	if !declared || spelled.Kind != yamlv4.ScalarNode {
 		carryTag(at, spelled)
 
 		return nil
@@ -549,12 +560,12 @@ func (w *writer) retag(addr ferry.Path, at, spelled *yamlv3.Node) error {
 // there is no value at a null for a node type to describe, the address reads
 // back null under either spelling, and refusing would have made an optional
 // field that happens to be unset fail a save.
-func writeUnder(tag string, spelled *yamlv3.Node) error {
+func writeUnder(tag string, spelled *yamlv4.Node) error {
 	switch kindOf(spelled.Tag) {
 	case ferry.KindNull:
 		return nil
 	case ferry.KindString:
-		spelled.Tag, spelled.Style = tag, spelled.Style|yamlv3.TaggedStyle
+		spelled.Tag, spelled.Style = tag, spelled.Style|yamlv4.TaggedStyle
 
 		return nil
 	default:
@@ -578,7 +589,7 @@ func writeUnder(tag string, spelled *yamlv3.Node) error {
 // shared by every leaf under it, and those leaves carry no anchor of their own.
 // So what gates the bookkeeping is the document holding an alias at all, and not
 // the node in hand.
-func (w *writer) claim(addr ferry.Path, at, spelled *yamlv3.Node) error {
+func (w *writer) claim(addr ferry.Path, at, spelled *yamlv4.Node) error {
 	if !w.shared {
 		return nil
 	}
@@ -593,7 +604,7 @@ func (w *writer) claim(addr ferry.Path, at, spelled *yamlv3.Node) error {
 
 	if !taken {
 		if w.claims == nil {
-			w.claims = make(map[*yamlv3.Node]claim, 1)
+			w.claims = make(map[*yamlv4.Node]claim, 1)
 		}
 
 		w.claims[node] = claim{addr: addr, tag: spelled.Tag, text: spelled.Value}
@@ -615,7 +626,7 @@ func (w *writer) claim(addr ferry.Path, at, spelled *yamlv3.Node) error {
 //
 // A chain too long to resolve is recorded against the node in hand, which is
 // where the write is going anyway.
-func anchored(n *yamlv3.Node) *yamlv3.Node {
+func anchored(n *yamlv4.Node) *yamlv4.Node {
 	if named := deref(n); named != nil {
 		return named
 	}
@@ -734,24 +745,55 @@ func (w *writer) swap() error {
 // what a dump that wrote nothing at all should leave behind.
 //
 // The failure class is [ferry.ErrValue], because what fails here is a value
-// this plane cannot spell: the emitter refuses invalid UTF-8, and it refuses
-// raw bytes under a !!binary tag by name, which is the check that caught a
-// prototype's unencoded bytes (ADR-0005).
+// this plane cannot spell: the emitter refuses raw bytes under a !!binary tag
+// by name, which is the check that caught a prototype's unencoded bytes
+// (ADR-0005). It no longer refuses invalid UTF-8 under !!str, which is why
+// [spellString] carries that check itself (#401).
 func (w *writer) emit() error {
 	if len(w.doc.Content) > 0 {
-		enc := yamlv3.NewEncoder(w.tmp)
-		enc.SetIndent(indent)
-
-		if err := enc.Encode(w.doc); err != nil {
-			return fmt.Errorf("%w: the document could not be written as YAML: %w", ferry.ErrValue, err)
-		}
-
-		if err := enc.Close(); err != nil {
+		if err := dumpDoc(w.tmp, w.doc); err != nil {
 			return fmt.Errorf("%w: the document could not be written as YAML: %w", ferry.ErrValue, err)
 		}
 	}
 
 	return w.flushAndClose()
+}
+
+// dumpDoc writes one document to w, with every emitter setting stated here.
+//
+// None of the four is left to the library's own default, because a default is
+// the library's to move and three of these moved at v4: sequences became
+// compact, single quotes became the preference, and a scalar past eighty
+// columns became one the emitter folds (#401). The fourth, two spaces a level,
+// is v4's default and was not v3's, so leaving it out would pin this driver's
+// indentation to whichever version a consumer resolves.
+//
+// A save is a merge into the operator's file and it re-emits the whole
+// document, so a setting that moves rewrites lines no field of the struct maps:
+// every sequence re-indented, a string re-quoted, a long value folded in two.
+// That is a diff nobody asked for in a file somebody maintains by hand, and the
+// settings are pinned here so that the next default to move does not produce
+// one.
+//
+// The classic Encoder is not what pins them. Its SetIndent is deprecated in v4,
+// and the v3 defaults it selects are not quite v3's own: they fold at eighty
+// columns, which v3's Encoder never did.
+func dumpDoc(w io.Writer, doc *yamlv4.Node) error {
+	enc, err := yamlv4.NewDumper(w,
+		yamlv4.WithIndent(indent),
+		yamlv4.WithCompactSeqIndent(false),
+		yamlv4.WithQuotePreference(yamlv4.QuoteLegacy),
+		yamlv4.WithLineWidth(lineWidth),
+	)
+	if err != nil {
+		return err
+	}
+
+	if err := enc.Dump(doc); err != nil {
+		return err
+	}
+
+	return enc.Close()
 }
 
 // flushAndClose hands the staged file over: the sync where the caller asked for

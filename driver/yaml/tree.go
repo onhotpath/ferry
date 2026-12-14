@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	yamlv3 "go.yaml.in/yaml/v3"
+	yamlv4 "go.yaml.in/yaml/v4"
 
 	"github.com/onhotpath/ferry"
 )
@@ -32,7 +32,7 @@ import (
 // spells itself plus the ones a merge key brings in (#234). The document says
 // that a mapping holding `<<` holds what the mapping it names holds, and a
 // driver reading the document reads that too.
-func visible(doc *yamlv3.Node, addr ferry.Path) *yamlv3.Node {
+func visible(doc *yamlv4.Node, addr ferry.Path) *yamlv4.Node {
 	return walk(doc, addr, merged)
 }
 
@@ -43,13 +43,13 @@ func visible(doc *yamlv3.Node, addr ferry.Path) *yamlv3.Node {
 // not have: a save writes an override into the mapping the address names rather
 // than into the mapping it merges from, which would move the value under every
 // other mapping merging the same source (#234).
-func lookup(doc *yamlv3.Node, addr ferry.Path) *yamlv3.Node {
+func lookup(doc *yamlv4.Node, addr ferry.Path) *yamlv4.Node {
 	return walk(doc, addr, member)
 }
 
 // walk takes addr one segment at a time, with pick deciding what a mapping's
 // members are.
-func walk(doc *yamlv3.Node, addr ferry.Path, pick memberFunc) *yamlv3.Node {
+func walk(doc *yamlv4.Node, addr ferry.Path, pick memberFunc) *yamlv4.Node {
 	n := root(doc)
 
 	for seg := range addr.Segments() {
@@ -63,10 +63,10 @@ func walk(doc *yamlv3.Node, addr ferry.Path, pick memberFunc) *yamlv3.Node {
 
 // memberFunc is how one walk reads a mapping: byte for byte, or through the
 // merge keys as well.
-type memberFunc func(n *yamlv3.Node, name string) *yamlv3.Node
+type memberFunc func(n *yamlv4.Node, name string) *yamlv4.Node
 
 // root is the document's content node, or nil for a document with none.
-func root(doc *yamlv3.Node) *yamlv3.Node {
+func root(doc *yamlv4.Node) *yamlv4.Node {
 	if doc == nil || len(doc.Content) == 0 {
 		return nil
 	}
@@ -75,7 +75,7 @@ func root(doc *yamlv3.Node) *yamlv3.Node {
 }
 
 // step takes one segment down from n.
-func step(n *yamlv3.Node, seg ferry.Segment, pick memberFunc) *yamlv3.Node {
+func step(n *yamlv4.Node, seg ferry.Segment, pick memberFunc) *yamlv4.Node {
 	n = deref(n)
 
 	if seg.Kind() == ferry.Index {
@@ -92,13 +92,13 @@ func step(n *yamlv3.Node, seg ferry.Segment, pick memberFunc) *yamlv3.Node {
 // One key is one pair, because a mapping spelling one twice is refused at the
 // open (#257), so which of two occurrences this answers with is a question the
 // document cannot pose.
-func member(n *yamlv3.Node, name string) *yamlv3.Node {
-	if n == nil || n.Kind != yamlv3.MappingNode {
+func member(n *yamlv4.Node, name string) *yamlv4.Node {
+	if n == nil || n.Kind != yamlv4.MappingNode {
 		return nil
 	}
 
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		if n.Content[i].Value == name && n.Content[i].Kind == yamlv3.ScalarNode {
+		if n.Content[i].Value == name && n.Content[i].Kind == yamlv4.ScalarNode {
 			return n.Content[i+1]
 		}
 	}
@@ -114,7 +114,7 @@ func member(n *yamlv3.Node, name string) *yamlv3.Node {
 // handed core an address whose value was the merged mapping, which core then
 // read a single value from and materialised at its zero, so a YAML syntax token
 // became a data key whose value the driver invented.
-func merged(n *yamlv3.Node, name string) *yamlv3.Node {
+func merged(n *yamlv4.Node, name string) *yamlv4.Node {
 	if name == mergeKey {
 		return nil
 	}
@@ -127,8 +127,8 @@ func merged(n *yamlv3.Node, name string) *yamlv3.Node {
 }
 
 // inherited is the first answer among the mappings this one merges from.
-func inherited(n *yamlv3.Node, name string) *yamlv3.Node {
-	if n == nil || n.Kind != yamlv3.MappingNode {
+func inherited(n *yamlv4.Node, name string) *yamlv4.Node {
+	if n == nil || n.Kind != yamlv4.MappingNode {
 		return nil
 	}
 
@@ -154,13 +154,13 @@ const mergeDepth = 32
 // That order is the precedence YAML gives them, so the first answer a caller
 // takes is the right one, and one traversal serves both the member lookup and
 // the enumeration.
-func sources(n *yamlv3.Node, depth int) iter.Seq[*yamlv3.Node] {
-	return func(yield func(*yamlv3.Node) bool) { yieldSources(n, depth, yield) }
+func sources(n *yamlv4.Node, depth int) iter.Seq[*yamlv4.Node] {
+	return func(yield func(*yamlv4.Node) bool) { yieldSources(n, depth, yield) }
 }
 
 // yieldSources yields what one mapping's merge keys name, and reports whether
 // the caller is still taking them.
-func yieldSources(n *yamlv3.Node, depth int, yield func(*yamlv3.Node) bool) bool {
+func yieldSources(n *yamlv4.Node, depth int, yield func(*yamlv4.Node) bool) bool {
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		if !isMerge(n.Content[i]) {
 			continue
@@ -181,17 +181,17 @@ func yieldSources(n *yamlv3.Node, depth int, yield func(*yamlv3.Node) bool) bool
 // mapping or a sequence of mappings, so a scalar there is a document no member
 // can be read out of, and there is nothing to report at an address it is not
 // reached from.
-func yieldFrom(src *yamlv3.Node, depth int, yield func(*yamlv3.Node) bool) bool {
+func yieldFrom(src *yamlv4.Node, depth int, yield func(*yamlv4.Node) bool) bool {
 	src = deref(src)
 	if src == nil || depth == 0 {
 		return true
 	}
 
-	if src.Kind == yamlv3.SequenceNode {
+	if src.Kind == yamlv4.SequenceNode {
 		return yieldEach(src.Content, depth-1, yield)
 	}
 
-	if src.Kind != yamlv3.MappingNode {
+	if src.Kind != yamlv4.MappingNode {
 		return true
 	}
 
@@ -199,7 +199,7 @@ func yieldFrom(src *yamlv3.Node, depth int, yield func(*yamlv3.Node) bool) bool 
 }
 
 // yieldEach is a sequence of merge sources, in the order it was written.
-func yieldEach(srcs []*yamlv3.Node, depth int, yield func(*yamlv3.Node) bool) bool {
+func yieldEach(srcs []*yamlv4.Node, depth int, yield func(*yamlv4.Node) bool) bool {
 	for _, s := range srcs {
 		if !yieldFrom(s, depth, yield) {
 			return false
@@ -210,13 +210,13 @@ func yieldEach(srcs []*yamlv3.Node, depth int, yield func(*yamlv3.Node) bool) bo
 }
 
 // isMerge says whether a mapping's key node is YAML's merge key.
-func isMerge(k *yamlv3.Node) bool {
-	return k.Kind == yamlv3.ScalarNode && k.Value == mergeKey
+func isMerge(k *yamlv4.Node) bool {
+	return k.Kind == yamlv4.ScalarNode && k.Value == mergeKey
 }
 
 // element is the node at one sequence position.
-func element(n *yamlv3.Node, text string) *yamlv3.Node {
-	if n == nil || n.Kind != yamlv3.SequenceNode {
+func element(n *yamlv4.Node, text string) *yamlv4.Node {
+	if n == nil || n.Kind != yamlv4.SequenceNode {
 		return nil
 	}
 
@@ -239,9 +239,9 @@ const aliasLimit = 64
 //
 // The read side follows one unconditionally. The write side follows one through
 // [through], which is the same walk under a guard (#198).
-func deref(n *yamlv3.Node) *yamlv3.Node {
+func deref(n *yamlv4.Node) *yamlv4.Node {
 	for range aliasLimit {
-		if n == nil || n.Kind != yamlv3.AliasNode {
+		if n == nil || n.Kind != yamlv4.AliasNode {
 			return n
 		}
 
@@ -288,7 +288,7 @@ func indexOf(text string) (int, error) {
 // this driver names by construction because an address is a path through the
 // document rather than a key built out of joined segments (#339). [docRoot] is
 // what it answers with.
-func place(doc *yamlv3.Node, addr ferry.Path, last yamlv3.Kind) (*yamlv3.Node, error) {
+func place(doc *yamlv4.Node, addr ferry.Path, last yamlv4.Kind) (*yamlv4.Node, error) {
 	// The write side has to look one segment ahead - what a container has to be
 	// is decided by the kind of the segment under it - and that lookahead is
 	// the loop variable rather than an index into a collected slice: each
@@ -296,7 +296,7 @@ func place(doc *yamlv3.Node, addr ferry.Path, last yamlv3.Kind) (*yamlv3.Node, e
 	// address is walked without a slice per write (#351). The last segment has
 	// nothing under it and is settled after the loop, where last applies.
 	var (
-		n    *yamlv3.Node
+		n    *yamlv4.Node
 		prev ferry.Segment
 		held bool
 	)
@@ -331,7 +331,7 @@ func place(doc *yamlv3.Node, addr ferry.Path, last yamlv3.Kind) (*yamlv3.Node, e
 
 // descendTo takes one step of [place]: the slot prev names, followed to the
 // container the segment under it needs, shaped for that segment.
-func descendTo(n *yamlv3.Node, prev ferry.Segment, next ferry.SegmentKind, want yamlv3.Kind) (*yamlv3.Node, error) {
+func descendTo(n *yamlv4.Node, prev ferry.Segment, next ferry.SegmentKind, want yamlv4.Kind) (*yamlv4.Node, error) {
 	child, err := slot(n, prev)
 	if err != nil {
 		return nil, err
@@ -345,12 +345,12 @@ func descendTo(n *yamlv3.Node, prev ferry.Segment, next ferry.SegmentKind, want 
 
 // kindFor is the node kind a container has to be to hold a member named by a
 // segment of this kind.
-func kindFor(k ferry.SegmentKind) yamlv3.Kind {
+func kindFor(k ferry.SegmentKind) yamlv4.Kind {
 	if k == ferry.Index {
-		return yamlv3.SequenceNode
+		return yamlv4.SequenceNode
 	}
 
-	return yamlv3.MappingNode
+	return yamlv4.MappingNode
 }
 
 // through follows an alias on the write side, where the node it names is
@@ -367,8 +367,8 @@ func kindFor(k ferry.SegmentKind) yamlv3.Kind {
 // following it, because an anchored scalar has no members for the reshape to
 // lose. That case replaces the alias node itself, which is what this driver did
 // for every alias before.
-func through(n *yamlv3.Node, kind yamlv3.Kind) *yamlv3.Node {
-	if n == nil || n.Kind != yamlv3.AliasNode {
+func through(n *yamlv4.Node, kind yamlv4.Kind) *yamlv4.Node {
+	if n == nil || n.Kind != yamlv4.AliasNode {
 		return n
 	}
 
@@ -387,9 +387,9 @@ func through(n *yamlv3.Node, kind yamlv3.Kind) *yamlv3.Node {
 // container the first segment is looked up in. The root address has no segment
 // under it, so there is nothing the top level has to be, and leaving it unshaped
 // is what makes a scalar document writable at all.
-func docRoot(doc *yamlv3.Node) *yamlv3.Node {
+func docRoot(doc *yamlv4.Node) *yamlv4.Node {
 	if len(doc.Content) == 0 {
-		doc.Content = []*yamlv3.Node{{}}
+		doc.Content = []*yamlv4.Node{{}}
 	}
 
 	return doc.Content[0]
@@ -397,9 +397,9 @@ func docRoot(doc *yamlv3.Node) *yamlv3.Node {
 
 // rootFor is the document's content node, minted where the document is empty
 // and reshaped where its top level is not what the first segment needs.
-func rootFor(doc *yamlv3.Node, k ferry.SegmentKind) *yamlv3.Node {
+func rootFor(doc *yamlv4.Node, k ferry.SegmentKind) *yamlv4.Node {
 	if len(doc.Content) == 0 {
-		doc.Content = []*yamlv3.Node{{}}
+		doc.Content = []*yamlv4.Node{{}}
 	}
 
 	n := doc.Content[0]
@@ -416,23 +416,23 @@ func rootFor(doc *yamlv3.Node, k ferry.SegmentKind) *yamlv3.Node {
 // over a replaced scalar (#196): it is the operator's name for this place, and
 // a reshape that dropped it would leave every alias to this node dangling and
 // the document unparseable.
-func shape(n *yamlv3.Node, k ferry.SegmentKind) {
-	kind, tag := yamlv3.MappingNode, mapTag
+func shape(n *yamlv4.Node, k ferry.SegmentKind) {
+	kind, tag := yamlv4.MappingNode, mapTag
 	if k == ferry.Index {
-		kind, tag = yamlv3.SequenceNode, seqTag
+		kind, tag = yamlv4.SequenceNode, seqTag
 	}
 
 	if n.Kind == kind {
 		return
 	}
 
-	*n = yamlv3.Node{Kind: kind, Tag: tag, Anchor: n.Anchor, HeadComment: n.HeadComment,
+	*n = yamlv4.Node{Kind: kind, Tag: tag, Anchor: n.Anchor, HeadComment: n.HeadComment,
 		LineComment: n.LineComment, FootComment: n.FootComment}
 }
 
 // slot is the node one segment names under n, appended where n does not have it
 // yet. n is already the container kind the segment needs.
-func slot(n *yamlv3.Node, seg ferry.Segment) (*yamlv3.Node, error) {
+func slot(n *yamlv4.Node, seg ferry.Segment) (*yamlv4.Node, error) {
 	if seg.Kind() == ferry.Index {
 		return elementSlot(n, seg.Text())
 	}
@@ -443,12 +443,12 @@ func slot(n *yamlv3.Node, seg ferry.Segment) (*yamlv3.Node, error) {
 // memberSlot is a mapping's value node for one key, appending the pair where
 // the key is not there. Appending is what puts a new key at the end of the
 // mapping and leaves every existing key where the operator wrote it.
-func memberSlot(n *yamlv3.Node, name string) *yamlv3.Node {
+func memberSlot(n *yamlv4.Node, name string) *yamlv4.Node {
 	if v := member(n, name); v != nil {
 		return v
 	}
 
-	v := &yamlv3.Node{}
+	v := &yamlv4.Node{}
 	n.Content = append(n.Content, leaf(strTag, name), v)
 
 	return v
@@ -460,7 +460,7 @@ func memberSlot(n *yamlv3.Node, name string) *yamlv3.Node {
 // The fill is nulls, and it is unreachable through a walk over a real value:
 // core writes a sequence's positions in order from zero, so the sequence is
 // always exactly one short of the position being written.
-func elementSlot(n *yamlv3.Node, text string) (*yamlv3.Node, error) {
+func elementSlot(n *yamlv4.Node, text string) (*yamlv4.Node, error) {
 	i, err := indexOf(text)
 	if err != nil {
 		return nil, err
@@ -485,8 +485,8 @@ func elementSlot(n *yamlv3.Node, text string) (*yamlv3.Node, error) {
 // It walks the whole document rather than the addresses being written, because
 // the emitter writes the whole document and a merge key anywhere in it is
 // re-emitted, including in a subtree no field maps.
-func untagMerges(n *yamlv3.Node) {
-	if n.Kind == yamlv3.ScalarNode && n.Tag == mergeTag {
+func untagMerges(n *yamlv4.Node) {
+	if n.Kind == yamlv4.ScalarNode && n.Tag == mergeTag {
 		n.Tag = ""
 	}
 
@@ -501,8 +501,8 @@ func untagMerges(n *yamlv3.Node) {
 // It is asked once at the open and it is what keeps the bookkeeping in
 // [writer.claim] off an ordinary document: a file with no alias in it records
 // nothing at all.
-func hasAlias(n *yamlv3.Node) bool {
-	if n.Kind == yamlv3.AliasNode {
+func hasAlias(n *yamlv4.Node) bool {
+	if n.Kind == yamlv4.AliasNode {
 		return true
 	}
 
@@ -562,13 +562,13 @@ func writeName(b *strings.Builder, seg ferry.Segment) bool {
 // members and the schema types the child they name (ADR-0016). A sequence
 // position and a mapping member are still different answers, and the segment's
 // kind is what says which.
-func children(doc *yamlv3.Node, prefix ferry.Path) []ferry.Segment {
+func children(doc *yamlv4.Node, prefix ferry.Path) []ferry.Segment {
 	n := deref(visible(doc, prefix))
 	if n == nil {
 		return nil
 	}
 
-	if n.Kind == yamlv3.SequenceNode {
+	if n.Kind == yamlv4.SequenceNode {
 		return positions(len(n.Content))
 	}
 
@@ -597,8 +597,8 @@ func positions(n int) []ferry.Segment {
 // twice is refused at the open (#257), so what [own] can meet twice is a key one
 // mapping has and another it merges from also has, and the nearer answer is the
 // one that stands.
-func keys(n *yamlv3.Node) []ferry.Segment {
-	if n.Kind != yamlv3.MappingNode {
+func keys(n *yamlv4.Node) []ferry.Segment {
+	if n.Kind != yamlv4.MappingNode {
 		return nil
 	}
 
@@ -614,10 +614,10 @@ func keys(n *yamlv3.Node) []ferry.Segment {
 
 // own appends one mapping's own keys, skipping the merge key, which is syntax,
 // and every key already answered for.
-func own(n *yamlv3.Node, seen map[string]bool, out []ferry.Segment) []ferry.Segment {
+func own(n *yamlv4.Node, seen map[string]bool, out []ferry.Segment) []ferry.Segment {
 	for i := 0; i+1 < len(n.Content); i += 2 {
 		k := n.Content[i]
-		if k.Kind != yamlv3.ScalarNode || k.Value == mergeKey || seen[k.Value] {
+		if k.Kind != yamlv4.ScalarNode || k.Value == mergeKey || seen[k.Value] {
 			continue
 		}
 
